@@ -7,23 +7,20 @@
 //! get one via `Module::from_file()` or `Module::from_buf()`
 
 use crate::{
-    helper::error_buf_to_string, helper::DEFAULT_ERROR_BUF_SIZE, runtime::Runtime,
-    wasi_context::WasiCtx, RuntimeError,
+    helper::error_buf_to_string, helper::DEFAULT_ERROR_BUF_SIZE, runtime::Runtime, RuntimeError,
 };
-use core::marker::PhantomData;
-use std::{
-    ffi::{c_char, CString},
-    fs::File,
-    io::Read,
-    path::Path,
-    ptr,
-    string::String,
-    vec::Vec,
-};
+#[cfg(feature = "wasi")]
+use crate::wasi_context::WasiCtx;
+use alloc::{ffi::CString, string::String, vec::Vec};
+use core::{ffi::c_char, marker::PhantomData};
+#[cfg(feature = "wasi")]
+use core::ptr;
+#[cfg(feature = "std")]
+use std::{fs::File, io::Read, path::Path};
+use wamr_sys::{wasm_module_t, wasm_runtime_load, wasm_runtime_set_module_name, wasm_runtime_unload};
+#[cfg(feature = "wasi")]
 use wamr_sys::{
-    wasm_module_t, wasm_runtime_load, wasm_runtime_set_module_name,
-    wasm_runtime_set_wasi_addr_pool, wasm_runtime_set_wasi_args,
-    wasm_runtime_set_wasi_ns_lookup_pool, wasm_runtime_unload,
+    wasm_runtime_set_wasi_addr_pool, wasm_runtime_set_wasi_args, wasm_runtime_set_wasi_ns_lookup_pool,
 };
 
 #[allow(dead_code)]
@@ -33,6 +30,7 @@ pub struct Module<'runtime> {
     module: wasm_module_t,
     // to keep the module content in memory
     content: Vec<u8>,
+    #[cfg(feature = "wasi")]
     wasi_ctx: WasiCtx,
     _phantom: PhantomData<&'runtime Runtime>,
 }
@@ -44,6 +42,7 @@ impl<'runtime> Module<'runtime> {
     ///
     /// If the file does not exist or the file cannot be read, an `RuntimeError::WasmFileFSError` will be returned.
     /// If the wasm file is not a valid wasm file, an `RuntimeError::CompilationError` will be returned.
+    #[cfg(feature = "std")]
     pub fn from_file(runtime: &'runtime Runtime, wasm_file: &Path) -> Result<Self, RuntimeError> {
         let name = wasm_file.file_name().unwrap().to_str().unwrap();
         let mut wasm_file = File::open(wasm_file)?;
@@ -108,6 +107,7 @@ impl<'runtime> Module<'runtime> {
             name: String::from(name),
             module,
             content,
+            #[cfg(feature = "wasi")]
             wasi_ctx: WasiCtx::default(),
             _phantom: PhantomData,
         })
@@ -116,6 +116,7 @@ impl<'runtime> Module<'runtime> {
     /// set Wasi context for a module
     ///
     /// This function should be called before `Instance::new`
+    #[cfg(feature = "wasi")]
     pub fn set_wasi_context(&mut self, wasi_ctx: WasiCtx) {
         self.wasi_ctx = wasi_ctx;
 
@@ -201,12 +202,17 @@ impl Drop for Module<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{helper::cstr_to_string, runtime::Runtime, wasi_context::WasiCtxBuilder};
-    use std::path::PathBuf;
+    use crate::{helper::cstr_to_string, runtime::Runtime};
+    #[cfg(feature = "wasi")]
+    use crate::wasi_context::WasiCtxBuilder;
+    use alloc::{vec, vec::Vec};
     use wamr_sys::wasm_runtime_get_module_name;
 
+    #[cfg(feature = "std")]
     #[test]
     fn test_module_not_exist() {
+        use std::path::Path;
+
         let runtime = Runtime::new();
         assert!(runtime.is_ok());
 
@@ -242,13 +248,15 @@ mod tests {
     fn test_module_from_file() {
         let runtime = Runtime::new().unwrap();
 
-        let mut d = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        d.push("resources/test");
-        d.push("gcd_wasm32_wasi.wasm");
-        let module = Module::from_file(&runtime, d.as_path());
+        let binary = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/resources/test/gcd_wasm32_wasi.wasm"
+        ));
+        let module = Module::from_vec(&runtime, binary.to_vec(), "gcd_wasm32_wasi.wasm");
         assert!(module.is_ok());
     }
 
+    #[cfg(feature = "wasi")]
     #[test]
     fn test_module_with_wasi_args() {
         let runtime = Runtime::new().unwrap();
