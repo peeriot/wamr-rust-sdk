@@ -53,6 +53,75 @@ impl<'runtime> Module<'runtime> {
         Self::from_vec(runtime, binary, name)
     }
 
+    /// Load a module directly from a borrowed byte slice without copying into RAM.
+    ///
+    /// Unlike [`from_vec`], this does not copy the bytes; the caller retains ownership and the
+    /// borrow must outlive the `Module`. Intended for AOT XIP (execute-in-place from flash), where
+    /// WAMR guarantees the buffer is left unchanged during loading and execution.
+    ///
+    /// # Error
+    ///
+    /// Returns `RuntimeError::CompilationError` if the module cannot be loaded.
+    pub fn from_buf(
+        _runtime: &'runtime Runtime,
+        buf: &'runtime [u8],
+        name: &str,
+    ) -> Result<Self, RuntimeError> {
+        let mut error_buf: [c_char; DEFAULT_ERROR_BUF_SIZE] = [0; DEFAULT_ERROR_BUF_SIZE];
+        // SAFETY: WAMR guarantees it does not modify `buf` when loading an AOT module.
+        let module = unsafe {
+            wasm_runtime_load(
+                buf.as_ptr() as *mut u8,
+                buf.len() as u32,
+                error_buf.as_mut_ptr(),
+                error_buf.len() as u32,
+            )
+        };
+
+        if module.is_null() {
+            match error_buf.len() {
+                0 => {
+                    return Err(RuntimeError::CompilationError(String::from(
+                        "load module failed",
+                    )))
+                }
+                _ => {
+                    return Err(RuntimeError::CompilationError(error_buf_to_string(
+                        &error_buf,
+                    )))
+                }
+            }
+        }
+
+        let name_c = name
+            .parse::<CString>()
+            .map_err(|_| RuntimeError::CompilationError(String::from("module name contains null byte")))?;
+        // SAFETY: `module` is a valid non-null module handle returned by `wasm_runtime_load`.
+        // `name_c` is a valid nul-terminated C string kept alive for the duration of this call.
+        // `error_buf` is a valid writable buffer for the error message.
+        unsafe {
+            if !wasm_runtime_set_module_name(
+                module,
+                name_c.as_ptr() as *mut c_char,
+                error_buf.as_mut_ptr(),
+                error_buf.len() as u32,
+            ) {
+                return Err(RuntimeError::CompilationError(error_buf_to_string(
+                    &error_buf,
+                )));
+            }
+        }
+
+        Ok(Module {
+            name: String::from(name),
+            module,
+            content: Vec::new(), // Buffer is borrowed, not owned
+            #[cfg(feature = "wasi")]
+            wasi_ctx: WasiCtx::default(),
+            _phantom: PhantomData,
+        })
+    }
+
     /// compile a module int the given buffer,
     ///
     /// # Error

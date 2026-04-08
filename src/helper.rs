@@ -4,6 +4,7 @@
  */
 
 use alloc::{
+    ffi::CString,
     string::{String, ToString},
     vec::Vec,
 };

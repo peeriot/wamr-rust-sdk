@@ -199,8 +199,11 @@ fn build_wamr_esp_hal(wamr_root: &Path, compat_dir: &Path) {
         panic!("esp-hal: at least one of the 'aot' or 'interp' features must be enabled");
     }
 
+    // Fall back to the Cargo-provided TARGET when WAMR_ESP_TARGET is not set explicitly.
+    // This handles multi-target projects (e.g. both ESP32-C3 and ESP32-C6) where a single
+    // static env entry in .cargo/config.toml cannot encode both target triples.
     let esp_target = env::var("WAMR_ESP_TARGET")
-        .expect("WAMR_ESP_TARGET must be set in .cargo/config.toml when using the esp-hal feature");
+        .unwrap_or_else(|_| env::var("TARGET").expect("TARGET is always set by Cargo"));
 
     let compiler = env::var("WAMR_C_TOOLCHAIN").unwrap_or_else(|_| "clang".to_string());
 
@@ -339,7 +342,10 @@ fn generate_bindings(wamr_root: &Path, is_esp_hal: bool, compat_dir: &Path) {
             .clang_arg("-nostdinc")
             .clang_arg("-DBH_PLATFORM_ESP_HAL");
 
-        if let Ok(target) = env::var("WAMR_ESP_TARGET") {
+        let maybe_target = env::var("WAMR_ESP_TARGET")
+            .or_else(|_| env::var("TARGET"))
+            .ok();
+        if let Some(target) = maybe_target {
             // Rust target triples encode ISA extensions in the arch component
             // (e.g. riscv32imac-unknown-none-elf) but libclang only accepts the
             // canonical form (riscv32-unknown-none-elf).  Strip the suffix.
