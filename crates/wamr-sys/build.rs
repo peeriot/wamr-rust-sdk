@@ -33,6 +33,26 @@ const LLVM_LIBRARIES: &[&str] = &[
     "LLVMipo",
 ];
 
+/// Normalize a Rust target triple to a clang-compatible one.
+///
+/// Rust encodes ISA extensions in the architecture component (e.g. `riscv32imac`) but
+/// clang only accepts the canonical form without extensions (e.g. `riscv32`).
+fn normalize_clang_target(target: &str) -> String {
+    target
+        .split_once('-')
+        .map(|(arch, rest)| {
+            let arch = if arch.starts_with("riscv32") {
+                "riscv32"
+            } else if arch.starts_with("riscv64") {
+                "riscv64"
+            } else {
+                arch
+            };
+            format!("{arch}-{rest}")
+        })
+        .unwrap_or_else(|| target.to_owned())
+}
+
 fn check_is_espidf() -> bool {
     let is_espidf = env::var("CARGO_FEATURE_ESP_IDF").is_ok()
         && env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS not set") == "espidf";
@@ -222,7 +242,7 @@ fn build_wamr_esp_hal(wamr_root: &Path, compat_dir: &Path) {
     let mut build = cc::Build::new();
     build
         .compiler(&compiler)
-        .flag(format!("--target={esp_target}"))
+        .flag(format!("--target={}", normalize_clang_target(&esp_target)))
         .flag("-nostdinc")
         .flag("-ffunction-sections")
         .flag("-fdata-sections")
@@ -346,23 +366,7 @@ fn generate_bindings(wamr_root: &Path, is_esp_hal: bool, compat_dir: &Path) {
             .or_else(|_| env::var("TARGET"))
             .ok();
         if let Some(target) = maybe_target {
-            // Rust target triples encode ISA extensions in the arch component
-            // (e.g. riscv32imac-unknown-none-elf) but libclang only accepts the
-            // canonical form (riscv32-unknown-none-elf).  Strip the suffix.
-            let clang_target = target
-                .split_once('-')
-                .map(|(arch, rest)| {
-                    let arch = if arch.starts_with("riscv32") {
-                        "riscv32"
-                    } else if arch.starts_with("riscv64") {
-                        "riscv64"
-                    } else {
-                        arch
-                    };
-                    format!("{arch}-{rest}")
-                })
-                .unwrap_or(target);
-            builder = builder.clang_arg(format!("--target={clang_target}"));
+            builder = builder.clang_arg(format!("--target={}", normalize_clang_target(&target)));
         }
     }
 
