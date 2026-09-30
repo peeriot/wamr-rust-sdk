@@ -25,7 +25,7 @@ include = [
 ]
 
 [dependencies]
-c-compat = { git = "https://github.com/Lakier15/c-compat", branch = "main", optional = true, features = ["errno"] }
+c-compat = { version = "0.1.0-alpha.2", optional = true, features = ["errno"] }
 
 [build-dependencies]
 bindgen = "0.72"
